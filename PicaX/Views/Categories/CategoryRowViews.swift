@@ -36,7 +36,7 @@ private struct CategoryIconView: View {
             if coverURL == nil {
                 ZStack {
                     item.platform.accentColor.opacity(0.12)
-                    Text(String(item.title.prefix(1)))
+                    ZestText(String(item.title.prefix(1)))
                         .font(.headline)
                         .foregroundStyle(item.platform.accentColor)
                 }

@@ -65,19 +65,20 @@ enum ImageCacheService {
         URLCache.shared.removeAllCachedResponses()
         URLCache.shared = URLCache(memoryCapacity: 0, diskCapacity: 0)
 
-        let trimTask = Task.detached(priority: .utility) {
-            guard !Task.isCancelled else { return }
-            withDiskCacheLock {
-                prepareDiskCacheDirectoryLocked()
-                trimDiskCacheIfNeededLocked()
-            }
-        }
-        withStateLock {
+        let trimTask = withStateLock {
             diskCapacityBytes = diskCapacity
             activeTrimTask?.cancel()
             scheduledTrimTask?.cancel()
             scheduledTrimTask = nil
+            let trimTask = Task.detached(priority: .utility) {
+                guard !Task.isCancelled else { return }
+                withDiskCacheLock {
+                    prepareDiskCacheDirectoryLocked()
+                    trimDiskCacheIfNeededLocked()
+                }
+            }
             activeTrimTask = trimTask
+            return trimTask
         }
         applyMemoryCachePreset(defaults: defaults)
         return trimTask
@@ -137,16 +138,14 @@ enum ImageCacheService {
         if let fileURL = url.picaxLocalFileURL {
             return try await localFileData(for: fileURL)
         }
-        if storesInCache, let cachedData = await cachedImageData(for: url) {
-            return cachedData
+        // Share the disk lookup as well as the network request. A repair request
+        // must bypass cached bytes even when a normal request is already pending.
+        let key = (storesInCache ? "cached|" : "fresh|") + url.absoluteString
+        return try await requestCoalescer.value(for: key) {
+            let data = try await loadRemoteData(for: url, storesInCache: storesInCache)
+            try Task.checkCancellation()
+            return data
         }
-        let data = try await requestCoalescer.value(for: url.absoluteString) {
-            try await loadRemoteData(for: url, storesInCache: storesInCache)
-        }
-        if storesInCache {
-            scheduleStoreImageData(data, for: url)
-        }
-        return data
     }
 
     private nonisolated static func loadRemoteData(
@@ -161,6 +160,8 @@ enum ImageCacheService {
             guard isDecodableImageData(data) else {
                 throw URLError(.cannotDecodeContentData)
             }
+            try Task.checkCancellation()
+            if storesInCache { scheduleStoreImageData(data, for: url) }
             return data
         }
 
@@ -180,21 +181,37 @@ enum ImageCacheService {
         guard isDecodableImageData(data) else {
             throw URLError(.cannotDecodeContentData)
         }
+        try Task.checkCancellation()
+        if storesInCache { scheduleStoreImageData(data, for: url) }
         return data
     }
 
     nonisolated static func storeDecodedImageData(_ data: Data, for url: URL) {
+        storeImageData(data, for: url, replacesExisting: true)
+    }
+
+    private nonisolated static func storeImageData(_ data: Data, for url: URL, replacesExisting: Bool) {
         guard url.picaxLocalFileURL == nil,
               url.picaxSupportsURLCache,
               isDecodableImageData(data) else {
             return
         }
         let fileURL = cacheFileURL(for: url)
-        withDiskCacheLock {
+        let didStore = withDiskCacheLock {
+            if !replacesExisting, FileManager.default.fileExists(atPath: fileURL.path) {
+                return false
+            }
             prepareDiskCacheDirectoryLocked()
-            try? data.write(to: fileURL, options: [.atomic])
+            do {
+                try data.write(to: fileURL, options: [.atomic])
+                return true
+            } catch {
+                return false
+            }
         }
-        scheduleStoreTrim()
+        if didStore {
+            scheduleStoreTrim()
+        }
     }
 
     nonisolated static func removeCachedImageData(for url: URL) {
@@ -236,9 +253,15 @@ enum ImageCacheService {
     }
 
     private nonisolated static func localFileData(for fileURL: URL) async throws -> Data {
-        try await Task.detached(priority: .utility) {
-            try Data(contentsOf: fileURL)
-        }.value
+        let worker = Task.detached(priority: .userInitiated) {
+            try Task.checkCancellation()
+            let data = try Data(contentsOf: fileURL)
+            try Task.checkCancellation()
+            return data
+        }
+        return try await withTaskCancellationHandler {
+            try await worker.value
+        } onCancel: { worker.cancel() }
     }
 
     private nonisolated static func cachedImageData(for url: URL) async -> Data? {
@@ -248,14 +271,12 @@ enum ImageCacheService {
     }
 
     private nonisolated static func scheduleStoreImageData(_ data: Data, for url: URL) {
-        let fileURL = cacheFileURL(for: url)
         guard url.picaxLocalFileURL == nil,
-              url.picaxSupportsURLCache,
-              !FileManager.default.fileExists(atPath: fileURL.path) else {
+              url.picaxSupportsURLCache else {
             return
         }
         Task.detached(priority: .utility) {
-            storeDecodedImageData(data, for: url)
+            storeImageData(data, for: url, replacesExisting: false)
         }
     }
 

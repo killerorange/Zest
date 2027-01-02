@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ComicTagContentLabel: View {
     private let content: MarkdownImageTagContent
+    private let preservesOriginalText: Bool
     let color: Color
     let font: Font
     let imageSize: CGFloat
@@ -13,6 +14,7 @@ struct ComicTagContentLabel: View {
         imageSize: CGFloat = 18
     ) {
         content = MarkdownImageTagContent(source)
+        preservesOriginalText = source.containsJapaneseKana
         self.color = color
         self.font = font
         self.imageSize = imageSize
@@ -36,7 +38,11 @@ struct ComicTagContentLabel: View {
     private func segment(_ segment: MarkdownImageTagContent.Segment) -> some View {
         switch segment {
         case .text(let text):
-            Text(verbatim: text)
+            if preservesOriginalText {
+                Text(verbatim: text)
+            } else {
+                ZestText(text)
+            }
         case .image:
             if let url = segment.imageURL {
                 CachedRemoteImageView(

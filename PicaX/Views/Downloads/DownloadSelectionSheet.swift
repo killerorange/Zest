@@ -212,7 +212,7 @@ private struct DownloadChapterSelectionRow: View {
                     .foregroundStyle(isUnavailable ? .secondary : .primary)
                     .lineLimit(2)
 
-                Text(subtitle)
+                ZestText(subtitle)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(2)

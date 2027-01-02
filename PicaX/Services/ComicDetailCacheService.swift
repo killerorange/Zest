@@ -1,5 +1,39 @@
 import CryptoKit
 import Foundation
+#if os(iOS)
+import UIKit
+#endif
+
+nonisolated private final class MemoryComicDetail: NSObject, @unchecked Sendable {
+    let detail: ComicDetailInfo
+    let cachedAt = Date()
+
+    init(_ detail: ComicDetailInfo) { self.detail = detail }
+}
+
+nonisolated private final class ComicDetailMemoryCache: @unchecked Sendable {
+    static let shared = ComicDetailMemoryCache()
+    let values: NSCache<NSString, MemoryComicDetail> = {
+        let cache = NSCache<NSString, MemoryComicDetail>()
+        cache.countLimit = 24
+        cache.totalCostLimit = 8 * 1_024 * 1_024
+        return cache
+    }()
+
+    private init() {
+        NotificationCenter.default.addObserver(forName: .picaxImageMemoryCacheShouldClear, object: nil, queue: nil) { [weak self] _ in
+            self?.values.removeAllObjects()
+        }
+        NotificationCenter.default.addObserver(forName: .picaxBackupDidImport, object: nil, queue: nil) { [weak self] _ in
+            self?.values.removeAllObjects()
+        }
+        #if os(iOS)
+        NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: nil) { [weak self] _ in
+            self?.values.removeAllObjects()
+        }
+        #endif
+    }
+}
 
 struct ComicDetailCacheUsage: Equatable, Sendable {
     let diskBytes: Int
@@ -10,6 +44,7 @@ enum ComicDetailCacheService {
     private nonisolated static let minimumDiskSizeMB = 5
     private nonisolated static let cacheFormatVersion = 1
     nonisolated private static let lock = NSLock()
+    nonisolated private static let stateLock = NSLock()
     nonisolated(unsafe) private static var diskCapacityBytes = defaultMaxDiskSizeMB * 1024 * 1024
     nonisolated(unsafe) private static var isStoreTrimScheduled = false
     private static var activeTrimTask: Task<Void, Never>?
@@ -26,14 +61,14 @@ enum ComicDetailCacheService {
 
         let storedSize = defaults.integer(forKey: DetailCacheSettingsKey.maxDiskSizeMB)
         let diskCapacity = max(storedSize, minimumDiskSizeMB) * 1024 * 1024
-        withDiskCacheLock {
+        withStateLock {
             diskCapacityBytes = diskCapacity
-            prepareDiskCacheDirectoryLocked()
         }
         activeTrimTask?.cancel()
         let trimTask = Task.detached(priority: .utility) {
             guard !Task.isCancelled else { return }
             withDiskCacheLock {
+                prepareDiskCacheDirectoryLocked()
                 trimDiskCacheIfNeededLocked()
             }
         }
@@ -43,6 +78,7 @@ enum ComicDetailCacheService {
 
     @MainActor
     static func clear() async {
+        ComicDetailMemoryCache.shared.values.removeAllObjects()
         activeTrimTask?.cancel()
         await Task.detached(priority: .utility) {
             withDiskCacheLock {
@@ -69,40 +105,53 @@ enum ComicDetailCacheService {
 
     nonisolated static func detail(for item: ComicListItem, account: PlatformAccount?) async -> ComicDetailInfo? {
         guard isEnabled() else { return nil }
-        return await Task.detached(priority: .utility) {
+        let key = cacheKey(for: item, account: account) as NSString
+        if let cached = ComicDetailMemoryCache.shared.values.object(forKey: key),
+           Date().timeIntervalSince(cached.cachedAt) < 60 {
+            return cached.detail
+        }
+        return await Task.detached(priority: .userInitiated) {
             diskCachedDetail(for: item, account: account)
         }.value
     }
 
     nonisolated static func store(_ detail: ComicDetailInfo, account: PlatformAccount?) async {
         guard isEnabled() else { return }
+        storeInMemory(detail, account: account)
         await Task.detached(priority: .utility) {
             storeDetailOnDisk(cacheableDetail(detail), account: account)
         }.value
     }
 
     nonisolated static func removeCachedDetail(for item: ComicListItem, account: PlatformAccount?) {
+        ComicDetailMemoryCache.shared.values.removeObject(forKey: cacheKey(for: item, account: account) as NSString)
         withDiskCacheLock {
             try? FileManager.default.removeItem(at: cacheFileURL(for: item, account: account))
         }
     }
 
+    private nonisolated static func storeInMemory(_ detail: ComicDetailInfo, account: PlatformAccount?) {
+        let textCost = (detail.item.title.utf16.count + detail.item.subtitle.utf16.count + detail.description.utf16.count) * 2
+        let cost = textCost + detail.chapters.count * 512 + detail.related.count * 1_024 + detail.tagGroups.count * 1_024
+        ComicDetailMemoryCache.shared.values.setObject(
+            MemoryComicDetail(detail),
+            forKey: cacheKey(for: detail.item, account: account) as NSString,
+            cost: cost
+        )
+    }
+
     private nonisolated static func diskCachedDetail(for item: ComicListItem, account: PlatformAccount?) -> ComicDetailInfo? {
         let fileURL = cacheFileURL(for: item, account: account)
-        guard FileManager.default.fileExists(atPath: fileURL.path) else {
-            return nil
+        let data = withDiskCacheLock { () -> Data? in
+            guard let data = try? Data(contentsOf: fileURL) else { return nil }
+            touchCacheFileLocked(fileURL)
+            return data
         }
-
-        guard let data = try? Data(contentsOf: fileURL),
+        guard let data,
               let payload = try? JSONDecoder().decode(CachedComicDetail.self, from: data),
               payload.version == cacheFormatVersion else {
-            withDiskCacheLock {
-                try? FileManager.default.removeItem(at: fileURL)
-            }
             return nil
         }
-
-        touchCacheFileLocked(fileURL)
         return payload.detail
     }
 
@@ -110,11 +159,13 @@ enum ComicDetailCacheService {
         guard let data = try? JSONEncoder().encode(CachedComicDetail(version: cacheFormatVersion, cachedAt: Date(), detail: detail)) else {
             return
         }
-        prepareDiskCacheDirectoryLocked()
         let fileURL = cacheFileURL(for: detail.item, account: account)
-        try? data.write(to: fileURL, options: [.atomic])
-        touchCacheFileLocked(fileURL)
         let shouldScheduleTrim = withDiskCacheLock {
+            prepareDiskCacheDirectoryLocked()
+            do {
+                try data.write(to: fileURL, options: [.atomic])
+            } catch { return false }
+            touchCacheFileLocked(fileURL)
             guard !isStoreTrimScheduled else { return false }
             isStoreTrimScheduled = true
             return true
@@ -139,6 +190,12 @@ enum ComicDetailCacheService {
     private nonisolated static func withDiskCacheLock<T>(_ body: () throws -> T) rethrows -> T {
         lock.lock()
         defer { lock.unlock() }
+        return try body()
+    }
+
+    private nonisolated static func withStateLock<T>(_ body: () throws -> T) rethrows -> T {
+        stateLock.lock()
+        defer { stateLock.unlock() }
         return try body()
     }
 
@@ -195,13 +252,14 @@ enum ComicDetailCacheService {
         guard !Task.isCancelled else { return }
         let files = cacheFilesLocked()
         var totalBytes = files.reduce(Int64(0)) { $0 + $1.byteCount }
-        guard totalBytes > Int64(diskCapacityBytes) else { return }
+        let capacity = Int64(withStateLock { diskCapacityBytes })
+        guard totalBytes > capacity else { return }
 
         for file in files.sorted(by: { $0.modificationDate < $1.modificationDate }) {
             guard !Task.isCancelled else { return }
             try? FileManager.default.removeItem(at: file.url)
             totalBytes -= file.byteCount
-            if totalBytes <= Int64(diskCapacityBytes) {
+            if totalBytes <= capacity {
                 break
             }
         }

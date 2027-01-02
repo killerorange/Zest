@@ -389,6 +389,7 @@ final class ReaderPhotoZoomView: UIView, UIScrollViewDelegate, UIGestureRecogniz
         configuration: ReaderZoomConfiguration,
         dimsImage: Bool
     ) {
+        let didChangeConfiguration = self.configuration != configuration
         self.configuration = configuration
         self.dimsImage = dimsImage
         let didChangeImage = self.imageID != imageID
@@ -404,8 +405,10 @@ final class ReaderPhotoZoomView: UIView, UIScrollViewDelegate, UIGestureRecogniz
             imageView.image = image
         }
         imageView.alpha = dimsImage ? 0.8 : 1
-        configureGestures()
-        configureZoomLimits()
+        if didChangeConfiguration {
+            configureGestures()
+            configureZoomLimits()
+        }
         if didChangeImage || didChangeAlignment {
             setNeedsLayout()
         }
@@ -810,6 +813,7 @@ nonisolated final class ReaderImageAspectRatioCache: @unchecked Sendable {
 enum ReaderImageDecoder {
     nonisolated private static let maxDecodedPixelDimension = 8_192
     nonisolated private static let maxConcurrentPreloads = 3
+    nonisolated private static let decodeCoalescer = AsyncRequestCoalescer<ReaderDecodedImage>()
 
     nonisolated static func image(
         url: URL,
@@ -849,7 +853,6 @@ enum ReaderImageDecoder {
                 ImageCacheService.storeDecodedImageData(data, for: url)
             }
         }
-        ReaderImageMemoryCache.store(decoded, key: cacheKey)
         return decoded
     }
 
@@ -897,6 +900,20 @@ enum ReaderImageDecoder {
     }
 
     private nonisolated static func decode(data: Data, url: URL, targetPixelWidth: Int?, priority: TaskPriority) async throws -> ReaderDecodedImage {
+        let key = cacheKey(url: url, targetPixelWidth: targetPixelWidth)
+        return try await decodeCoalescer.value(for: key, priority: priority) {
+            if let cached = ReaderImageMemoryCache.image(for: key) {
+                return cached
+            }
+            let decoded = try await decodeUncached(data: data, url: url, targetPixelWidth: targetPixelWidth, priority: priority)
+            try Task.checkCancellation()
+            // Publish before completing the shared request so a new waiter can reuse it.
+            ReaderImageMemoryCache.store(decoded, key: key)
+            return decoded
+        }
+    }
+
+    private nonisolated static func decodeUncached(data: Data, url: URL, targetPixelWidth: Int?, priority: TaskPriority) async throws -> ReaderDecodedImage {
         let task = Task.detached(priority: priority) {
             if Task.isCancelled {
                 throw CancellationError()

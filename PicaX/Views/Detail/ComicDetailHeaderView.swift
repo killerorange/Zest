@@ -44,7 +44,7 @@ struct ComicDetailHeader: View {
 
             VStack(alignment: .leading, spacing: 8) {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(titleText)
+                    ZestText(titleText)
                         .font(.title3.weight(.semibold))
                         .fixedSize(horizontal: false, vertical: true)
 

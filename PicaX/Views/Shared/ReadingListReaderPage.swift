@@ -460,7 +460,7 @@ struct ReadingListEntryRow: View {
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.primary)
                     .lineLimit(2)
-                Text(entry.item.subtitle.isEmpty ? entry.item.platformTitle : entry.item.subtitle)
+                ZestText(entry.item.subtitle.isEmpty ? entry.item.platformTitle : entry.item.subtitle)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)

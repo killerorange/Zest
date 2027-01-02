@@ -6,7 +6,6 @@ struct MainTabView: View {
         case search
     }
 
-    @EnvironmentObject private var followUpdates: FollowUpdatesService
     @AppStorage(AppAppearanceSettingsKey.allowsAdaptiveVerticalBars) private var allowsAdaptiveVerticalBars = true
     @State private var selectedTab: Selection
 

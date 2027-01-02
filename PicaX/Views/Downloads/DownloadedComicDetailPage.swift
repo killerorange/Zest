@@ -65,7 +65,7 @@ struct DownloadedComicDetailPage: View {
 
             if !localDescription.isEmpty {
                 Section("简介") {
-                    Text(localDescription)
+                    ZestText(localDescription)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .textSelection(.enabled)
@@ -212,7 +212,7 @@ private struct DownloadedComicLocalHeader: View {
             ComicCoverView(url: coverURL, accentColor: record.item.accentColor, width: 102, height: 136)
 
             VStack(alignment: .leading, spacing: 8) {
-                Text(record.item.title.trimmingCharacters(in: .whitespacesAndNewlines))
+                ZestText(record.item.title.trimmingCharacters(in: .whitespacesAndNewlines))
                     .font(.title3.weight(.semibold))
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
@@ -251,7 +251,7 @@ private struct DownloadedLocalChapterRow: View {
                 VStack(alignment: .leading, spacing: 3) {
                     ZestText(chapter.title)
                         .foregroundStyle(.primary)
-                    Text(subtitle)
+                    ZestText(subtitle)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -331,7 +331,7 @@ private struct DownloadedLocalCommentRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
-                Text(comment.author)
+                ZestText(comment.author)
                     .font(.subheadline.weight(.semibold))
                     .lineLimit(1)
 
@@ -344,7 +344,7 @@ private struct DownloadedLocalCommentRow: View {
                 }
             }
 
-            Text(comment.content)
+            ZestText(comment.content)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

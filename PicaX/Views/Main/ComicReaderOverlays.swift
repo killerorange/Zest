@@ -882,7 +882,7 @@ struct ReaderProgressSelectionDialog: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Label("选择阅读进度", systemImage: "slider.horizontal.3")
                         .font(.headline)
-                    Text(context.chapterTitle)
+                    ZestText(context.chapterTitle)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .lineLimit(2)

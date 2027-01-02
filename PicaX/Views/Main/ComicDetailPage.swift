@@ -102,6 +102,7 @@ struct ComicDetailPage: View {
             refreshLocalFavoriteState()
             await load()
         }
+        .onDisappear { viewModel.cancelLoad() }
         .onReceive(NotificationCenter.default.publisher(for: .picaxLocalFavoritesDidChange)) { _ in
             refreshLocalFavoriteState()
         }
@@ -685,11 +686,13 @@ private struct ComicDetailContent: View {
 
         case .tags:
             ForEach(detail.tagGroups) { group in
-                Section(group.title) {
+                Section {
                     FlowTagLinks(tags: group.tags, color: detail.item.accentColor) { tag in
                         selectedTag = tag
                     }
                     .padding(.vertical, 4)
+                } header: {
+                    ZestText(group.title)
                 }
             }
 

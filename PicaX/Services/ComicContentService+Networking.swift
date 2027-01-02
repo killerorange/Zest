@@ -1,13 +1,29 @@
 import CFNetwork
 import Foundation
 
+// JSONSerialization without mutableContainers/mutableLeaves creates an immutable
+// Foundation graph. This private transfer owns a fresh graph, read only after await.
+nonisolated private struct ParsedContentJSON: @unchecked Sendable {
+    let object: [String: Any]
+}
+
 extension ComicContentService {
     func requestJSON(url: URL, method: String = "GET", headers: [String: String] = [:], body: Data? = nil) async throws -> [String: Any] {
         let data = try await requestData(url: url, method: method, headers: headers, body: body)
-        let object = try JSONSerialization.jsonObject(with: data)
-        guard let json = object as? [String: Any] else {
-            throw ComicContentError.invalidResponse("接口返回不是 JSON 对象。")
+        let worker = Task.detached(priority: .userInitiated) {
+            try Task.checkCancellation()
+            let object = try JSONSerialization.jsonObject(with: data)
+            guard let json = object as? [String: Any] else {
+                throw ComicContentError.invalidResponse("接口返回不是 JSON 对象。")
+            }
+            try Task.checkCancellation()
+            return ParsedContentJSON(object: json)
         }
+        let parsed = try await withTaskCancellationHandler {
+            try await worker.value
+        } onCancel: { worker.cancel() }
+        try Task.checkCancellation()
+        let json = parsed.object
         if let message = json["message"] as? String, message != "success" {
             throw ComicContentError.server(message)
         }

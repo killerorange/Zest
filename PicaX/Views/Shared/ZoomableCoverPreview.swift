@@ -14,7 +14,7 @@ struct ZoomableCoverPreview: View {
         PicaxNavigationContainer {
             ZStack {
                 Color.black
-                    .opacity(max(1 - abs(dismissDragY) / 360, 0.35))
+                    .opacity(max(1 - Double(abs(dismissDragY)) / 360, 0.35))
                     .ignoresSafeArea()
                 CachedRemoteImageView(url: url, accentColor: accentColor, contentMode: .fit)
                     .scaleEffect(scale)

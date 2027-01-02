@@ -2563,7 +2563,7 @@ struct ComicReaderPage: View {
         imageCount: Int,
         extraRadius: Int = 0
     ) -> Bool {
-        preloadIndices(around: pageIndex, imageCount: imageCount, extraRadius: extraRadius).contains(index)
+        preloadRange(around: pageIndex, imageCount: imageCount, extraRadius: extraRadius)?.contains(index) ?? false
     }
 
     private func expandedPreloadIndices(around indices: Set<Int>, imageCount: Int) -> Set<Int> {
@@ -2580,12 +2580,23 @@ struct ComicReaderPage: View {
         imageCount: Int,
         extraRadius: Int = 0
     ) -> Set<Int> {
-        guard imageCount > 0 else { return [] }
+        guard let range = preloadRange(around: pageIndex, imageCount: imageCount, extraRadius: extraRadius) else {
+            return []
+        }
+        return Set(range)
+    }
+
+    private func preloadRange(
+        around pageIndex: Int,
+        imageCount: Int,
+        extraRadius: Int = 0
+    ) -> ClosedRange<Int>? {
+        guard imageCount > 0 else { return nil }
         let boundedIndex = min(max(pageIndex, 0), imageCount - 1)
         let radius = boundedPreloadImageCount + max(extraRadius, 0)
         let startIndex = max(boundedIndex - radius, 0)
         let endIndex = min(boundedIndex + radius, imageCount - 1)
-        return Set(startIndex...endIndex)
+        return startIndex...endIndex
     }
 
     private func allowsContinuousZoom(images: [ComicChapterImage]) -> Bool {

@@ -193,6 +193,41 @@ private enum FavoriteLocalSortOrder: String, CaseIterable, Identifiable {
     }
 }
 
+@MainActor
+private final class FavoriteComicSortCache {
+    private var sourceComics: [ComicListItem] = []
+    private var sortOrder: FavoriteLocalSortOrder?
+    private var result: [ComicListItem] = []
+
+    func sorted(_ comics: [ComicListItem], order: FavoriteLocalSortOrder) -> [ComicListItem] {
+        if order == .recent {
+            sourceComics = []
+            sortOrder = nil
+            result = []
+            return comics
+        }
+        if sortOrder == order, sourceComics == comics {
+            return result
+        }
+        switch order {
+        case .recent:
+            result = comics
+        case .title:
+            result = comics.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+        case .platform:
+            result = comics.sorted {
+                if $0.platformTitle != $1.platformTitle {
+                    return $0.platformTitle.localizedStandardCompare($1.platformTitle) == .orderedAscending
+                }
+                return $0.title.localizedStandardCompare($1.title) == .orderedAscending
+            }
+        }
+        sourceComics = comics
+        sortOrder = order
+        return result
+    }
+}
+
 private struct FavoritesCollectionPage: View {
     let source: FavoriteCollectionSource
     let service: ComicContentService
@@ -211,6 +246,7 @@ private struct FavoritesCollectionPage: View {
     @State private var loadedComicIDs = Set<String>()
     @State private var readingListRequest: ReadingListRequest?
     @State private var filterTask: Task<Void, Never>?
+    @State private var sortCache = FavoriteComicSortCache()
 
     var body: some View {
         Group {
@@ -234,8 +270,9 @@ private struct FavoritesCollectionPage: View {
             } else if filteredComics.isEmpty {
                 ContentUnavailableView("没有匹配收藏", systemImage: "magnifyingglass", description: Text("换个关键词再试"))
             } else {
+                let displayedComics = sortedFilteredComics
                 ComicListSection(
-                    comics: sortedFilteredComics,
+                    comics: displayedComics,
                     service: service,
                     isLoadingMore: isLoadingMoreFavorites,
                     hasMore: hasMoreRemoteFavorites,
@@ -245,7 +282,7 @@ private struct FavoritesCollectionPage: View {
                     appliesReadLaterFilter: false,
                     showsReadAll: true,
                     readAllTitle: source.title,
-                    readAllComics: sortedFilteredComics,
+                    readAllComics: displayedComics,
                     isPreparingReadAll: isPreparingReadAll,
                     readAllAction: {
                         Task {
@@ -337,19 +374,7 @@ private struct FavoritesCollectionPage: View {
     }
 
     private var sortedFilteredComics: [ComicListItem] {
-        switch localSortOrder {
-        case .recent:
-            filteredComics
-        case .title:
-            filteredComics.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
-        case .platform:
-            filteredComics.sorted {
-                if $0.platformTitle != $1.platformTitle {
-                    return $0.platformTitle.localizedStandardCompare($1.platformTitle) == .orderedAscending
-                }
-                return $0.title.localizedStandardCompare($1.title) == .orderedAscending
-            }
-        }
+        sortCache.sorted(filteredComics, order: localSortOrder)
     }
 
     private var localDeleteAction: ((ComicListItem) -> Void)? {

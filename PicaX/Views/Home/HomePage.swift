@@ -45,9 +45,10 @@ struct HomePage: View {
     @State private var hasCheckedClipboardOnLaunch = false
     @State private var lastCheckedClipboardValue = ""
     @State private var isFollowUpdatesExpanded = false
-    @State private var shelfComics: [ComicListItem] = HomePage.cachedShelfComics()
+    @State private var shelfComics: [ComicListItem] = []
     @State private var shelfPlatform: ComicPlatform?
     @State private var isLoadingShelf = false
+    @State private var needsShelfReload = false
     @State private var lastShelfLoadAt: Date?
     @State private var shelfErrorMessage: String?
 
@@ -140,6 +141,7 @@ struct HomePage: View {
                         ForEach(shelfFilteredComics) { item in
                             ComicDetailNavigationLink(item: item, service: contentService) {
                                 ShelfComicCell(item: item)
+                                    .equatable()
                             }
                             .buttonStyle(.plain)
                             .contextMenu {
@@ -200,19 +202,44 @@ struct HomePage: View {
 
     @MainActor
     private func loadShelf(force: Bool = false) async {
-        if isLoadingShelf { return }
+        if isLoadingShelf {
+            if force {
+                needsShelfReload = true
+                lastShelfLoadAt = nil
+            }
+            return
+        }
         if !force, let lastShelfLoadAt, Date().timeIntervalSince(lastShelfLoadAt) < 300, !shelfComics.isEmpty {
             return
         }
         isLoadingShelf = true
-        defer { isLoadingShelf = false }
-        var localComics: [ComicListItem] = []
-        var seen = Set<String>()
-        for folder in contentService.localFolders {
-            for item in contentService.loadLocalFavorites(folder: folder) where seen.insert(item.readingHistoryID).inserted {
-                localComics.append(item)
+        defer {
+            isLoadingShelf = false
+            if needsShelfReload {
+                needsShelfReload = false
+                lastShelfLoadAt = nil
+                if !Task.isCancelled { Task { await loadShelf(force: true) } }
             }
         }
+        let localSnapshot = await Task.detached(priority: .userInitiated) {
+            let store = LocalFavoritesStore()
+            var localComics: [ComicListItem] = []
+            var seen = Set<String>()
+            for folder in store.folders {
+                for item in store.items(folderID: folder.id) where seen.insert(item.readingHistoryID).inserted {
+                    localComics.append(item)
+                }
+            }
+            let cached = Self.cachedShelfComics()
+            for item in (localComics + cached).prefix(96) {
+                ZestTextConversion.prepare([item.title, item.subtitle])
+            }
+            return (localComics, seen, cached, Self.cachedPlatformShelf())
+        }.value
+        guard !Task.isCancelled else { return }
+        let localComics = localSnapshot.0
+        var seen = localSnapshot.1
+        if shelfComics.isEmpty { shelfComics = localSnapshot.2 }
         // 本地收藏先上屏，不等平台网络，避免刷新取消时新收藏不显示
         var immediate = localComics
         var immediateSeen = seen
@@ -221,7 +248,7 @@ struct HomePage: View {
         }
         shelfComics = immediate
         let accounts = visibleLoggedInAccounts.filter { contentService.supportsPlatformFavorite(platform: $0.platform) }
-        var platformResults: [String: [ComicListItem]] = Self.cachedPlatformShelf()
+        var platformResults = localSnapshot.3
         var failedPlatforms: [String] = []
         await withTaskGroup(of: (String, [ComicListItem]?).self) { group in
             for account in accounts {
@@ -230,6 +257,7 @@ struct HomePage: View {
                 }
             }
             for await (platformID, items) in group {
+                guard !Task.isCancelled else { group.cancelAll(); return }
                 if let items {
                     platformResults[platformID] = items
                 } else {
@@ -237,6 +265,7 @@ struct HomePage: View {
                 }
             }
         }
+        guard !Task.isCancelled else { return }
         let activeIDs = Set(accounts.map { $0.platform.rawValue })
         platformResults = platformResults.filter { activeIDs.contains($0.key) }
         var comics = localComics
@@ -245,30 +274,32 @@ struct HomePage: View {
                 comics.append(item)
             }
         }
+        try? await ComicListBackgroundProcessing.prepareDisplayText(for: comics)
+        guard !Task.isCancelled else { return }
         shelfComics = comics
         lastShelfLoadAt = Date()
         shelfErrorMessage = failedPlatforms.isEmpty ? nil : "部分平台收藏刷新失败，已保留上次结果"
-        if let data = try? JSONEncoder().encode(comics) {
-            UserDefaults.standard.set(data, forKey: "zest.shelfCache")
-        }
-        if let data = try? JSONEncoder().encode(platformResults) {
-            UserDefaults.standard.set(data, forKey: "zest.shelfPlatformCache")
-        }
+        let resultsToStore = platformResults
+        let comicsToStore = comics
+        await Task.detached(priority: .utility) {
+            if let data = try? JSONEncoder().encode(comicsToStore) {
+                UserDefaults.standard.set(data, forKey: "zest.shelfCache")
+            }
+            if let data = try? JSONEncoder().encode(resultsToStore) {
+                UserDefaults.standard.set(data, forKey: "zest.shelfPlatformCache")
+            }
+        }.value
     }
 
-    private static func cachedShelfComics() -> [ComicListItem] {
+    private nonisolated static func cachedShelfComics() -> [ComicListItem] {
         guard let data = UserDefaults.standard.data(forKey: "zest.shelfCache"),
-              let comics = try? JSONDecoder().decode([ComicListItem].self, from: data) else {
-            return []
-        }
+              let comics = try? JSONDecoder().decode([ComicListItem].self, from: data) else { return [] }
         return comics
     }
 
-    private static func cachedPlatformShelf() -> [String: [ComicListItem]] {
+    private nonisolated static func cachedPlatformShelf() -> [String: [ComicListItem]] {
         guard let data = UserDefaults.standard.data(forKey: "zest.shelfPlatformCache"),
-              let results = try? JSONDecoder().decode([String: [ComicListItem]].self, from: data) else {
-            return [:]
-        }
+              let results = try? JSONDecoder().decode([String: [ComicListItem]].self, from: data) else { return [:] }
         return results
     }
 
@@ -594,7 +625,7 @@ private enum PlatformPasteboardReader {
     }
 }
 
-private struct ShelfComicCell: View {
+private struct ShelfComicCell: View, Equatable {
     let item: ComicListItem
 
     var body: some View {

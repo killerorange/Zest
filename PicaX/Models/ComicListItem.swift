@@ -6,7 +6,10 @@ import Combine
 final class ZestSimplifiedSettings: ObservableObject {
     static let shared = ZestSimplifiedSettings()
     @Published var enabled: Bool {
-        didSet { UserDefaults.standard.set(enabled, forKey: "settings.simplifiedChinese") }
+        didSet {
+            UserDefaults.standard.set(enabled, forKey: "settings.simplifiedChinese")
+            if oldValue != enabled { ZestTextRegistry.shared.refresh(enabled: enabled) }
+        }
     }
     private init() {
         let defaults = UserDefaults.standard
@@ -15,10 +18,9 @@ final class ZestSimplifiedSettings: ObservableObject {
 }
 
 
-/// 自己监听繁简开关的文字。父视图输入没变（含 Equatable 的列表行）时也能单独刷新，
+/// 仅观察当前字符串的显示结果。父视图输入没变（含 Equatable 的列表行）时也能单独刷新，
 /// 不需要重建页面，导航和滚动位置不受影响。
 struct ZestText: View {
-    @ObservedObject private var settings = ZestSimplifiedSettings.shared
     private let raw: String
 
     init(_ raw: String) {
@@ -26,9 +28,78 @@ struct ZestText: View {
     }
 
     var body: some View {
-        // 读一次 enabled，让 SwiftUI 记录依赖
-        let _ = settings.enabled
-        Text(raw.zestSimplified)
+        ZestResolvedText(raw: raw) { Text($0) }
+            .id(raw)
+    }
+}
+
+/// Only this leaf observes its resolved string, never the global preference.
+struct ZestResolvedText<Content: View>: View {
+    @StateObject private var entry: ZestDisplayText
+    private let content: (String) -> Content
+
+    init(raw: String, @ViewBuilder content: @escaping (String) -> Content) {
+        _entry = StateObject(wrappedValue: ZestTextRegistry.shared.entry(for: raw))
+        self.content = content
+    }
+
+    var body: some View { content(entry.value) }
+}
+
+@MainActor
+private final class ZestDisplayText: ObservableObject {
+    @Published private(set) var value: String
+
+    init(_ value: String) { self.value = value }
+
+    func update(_ value: String) {
+        if self.value != value { self.value = value }
+    }
+}
+
+@MainActor
+private final class ZestTextRegistry {
+    static let shared = ZestTextRegistry()
+    private let entries = NSMapTable<NSString, ZestDisplayText>(keyOptions: .strongMemory, valueOptions: .weakMemory)
+    private var refreshTask: Task<Void, Never>?
+    private var generation = 0
+    private var enabled = ZestTextConversion.isEnabled
+
+    func entry(for raw: String) -> ZestDisplayText {
+        if let existing = entries.object(forKey: raw as NSString) { return existing }
+        let entry = ZestDisplayText(enabled ? ZestTextConversion.convert(raw) : raw)
+        entries.setObject(entry, forKey: raw as NSString)
+        return entry
+    }
+
+    func refresh(enabled: Bool) {
+        self.enabled = enabled
+        generation &+= 1
+        let currentGeneration = generation
+        refreshTask?.cancel()
+        let keys = entries.keyEnumerator().allObjects.compactMap { $0 as? String }
+        refreshTask = Task {
+            let worker = Task.detached(priority: .userInitiated) {
+                var result: [String: String] = [:]
+                for raw in keys {
+                    guard !Task.isCancelled else { return result }
+                    result[raw] = enabled ? ZestTextConversion.convert(raw) : raw
+                }
+                return result
+            }
+            let values = await withTaskCancellationHandler {
+                await worker.value
+            } onCancel: { worker.cancel() }
+            guard !Task.isCancelled, generation == currentGeneration else { return }
+            // Service tab gestures between small publication batches.
+            for (index, raw) in keys.enumerated() {
+                guard !Task.isCancelled, generation == currentGeneration else { return }
+                if let value = values[raw] {
+                    entries.object(forKey: raw as NSString)?.update(value)
+                }
+                if index.isMultiple(of: 32) { await Task.yield() }
+            }
+        }
     }
 }
 
@@ -48,23 +119,58 @@ extension View {
     }
 }
 
+nonisolated final class ZestTextConversion: @unchecked Sendable {
+    private static let shared = ZestTextConversion()
+    private static var cache: NSCache<NSString, NSString> { shared.storage }
+    private let storage: NSCache<NSString, NSString> = {
+        let cache = NSCache<NSString, NSString>()
+        cache.countLimit = 8_192
+        cache.totalCostLimit = 16 * 1_024 * 1_024
+        return cache
+    }()
+
+    private static func value(for text: String) -> String? {
+        guard let value = cache.object(forKey: text as NSString) else { return nil }
+        return value as String
+    }
+
+    private static func store(_ value: String, for text: String) {
+        let cost = (text.utf16.count + value.utf16.count) * 2
+        guard cost <= 256 * 1_024 else { return }
+        cache.setObject(value as NSString, forKey: text as NSString, cost: cost)
+    }
+
+    static var isEnabled: Bool {
+        let defaults = UserDefaults.standard
+        return defaults.object(forKey: "settings.simplifiedChinese") == nil
+            || defaults.bool(forKey: "settings.simplifiedChinese")
+    }
+
+    static func convert(_ raw: String) -> String {
+        if let cached = value(for: raw) { return cached }
+        let result = raw.containsJapaneseKana
+            ? raw
+            : raw.applyingTransform(StringTransform(rawValue: "Hant-Hans"), reverse: false) ?? raw
+        store(result, for: raw)
+        return result
+    }
+
+    static func prepare(_ strings: [String]) {
+        for raw in strings {
+            guard !Task.isCancelled else { return }
+            _ = convert(raw)
+        }
+    }
+}
+
 extension String {
     /// 繁体转简体显示（设置 settings.simplifiedChinese，默认开）
     var zestSimplified: String {
-        let defaults = UserDefaults.standard
-        if defaults.object(forKey: "settings.simplifiedChinese") != nil,
-           !defaults.bool(forKey: "settings.simplifiedChinese") {
-            return self
-        }
-        // 含假名视为日文，整条原样返回，避免中日字形混杂
-        if containsJapaneseKana {
-            return self
-        }
-        return applyingTransform(StringTransform(rawValue: "Hant-Hans"), reverse: false) ?? self
+        ZestTextConversion.isEnabled ? ZestTextConversion.convert(self) : self
     }
 
     // 只认假名字母；中点“・”(U+30FB) 和长音“ー”(U+30FC) 在中文标题里也常用，不算。
-    private var containsJapaneseKana: Bool {
+    nonisolated var containsJapaneseKana: Bool {
         unicodeScalars.contains { scalar in
             switch scalar.value {
             case 0x3041...0x3096, 0x30A1...0x30FA, 0xFF66...0xFF6F, 0xFF71...0xFF9D:
@@ -205,7 +311,7 @@ struct ComicListItem: Identifiable, Equatable, Codable, Sendable {
     }()
 }
 
-struct ComicDetailInfo: Identifiable, Equatable, Codable {
+struct ComicDetailInfo: Identifiable, Equatable, Codable, Sendable {
     let item: ComicListItem
     let description: String
     let tagGroups: [ComicTagGroup]
@@ -222,7 +328,7 @@ struct ComicDetailInfo: Identifiable, Equatable, Codable {
     }
 }
 
-struct ComicUploaderInfo: Identifiable, Equatable, Codable {
+struct ComicUploaderInfo: Identifiable, Equatable, Codable, Sendable {
     let id: String
     let name: String
     let title: String
@@ -372,14 +478,14 @@ struct ComicComment: Identifiable, Equatable, Codable {
     }
 }
 
-struct ComicTagGroup: Identifiable, Equatable, Codable {
+struct ComicTagGroup: Identifiable, Equatable, Codable, Sendable {
     let title: String
     let tags: [ComicTagReference]
 
     var id: String { title }
 }
 
-struct ComicTagReference: Identifiable, Hashable, Codable {
+struct ComicTagReference: Identifiable, Hashable, Codable, Sendable {
     let title: String
     let query: String
     let platform: ComicPlatform
@@ -417,7 +523,7 @@ struct ComicCategoryItem: Identifiable, Hashable {
     }
 }
 
-struct ComicChapter: Identifiable, Equatable, Codable {
+struct ComicChapter: Identifiable, Equatable, Codable, Sendable {
     let id: String
     let title: String
     let subtitle: String?
