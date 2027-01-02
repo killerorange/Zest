@@ -41,7 +41,7 @@ struct ReaderInlineScrubberBar: View {
     var body: some View {
         VStack(spacing: 8) {
             HStack(spacing: 10) {
-                Text(chapterTitle)
+                ZestText(chapterTitle)
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.white.opacity(0.75))
                     .lineLimit(1)

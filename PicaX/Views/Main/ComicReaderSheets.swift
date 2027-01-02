@@ -201,7 +201,7 @@ struct ReaderCommentRow: View {
                 .clipShape(Circle())
 
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(comment.author)
+                    ZestText(comment.author)
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.white)
                     if let timeText = comment.timeText, !timeText.isEmpty {
@@ -214,7 +214,7 @@ struct ReaderCommentRow: View {
                 Spacer()
             }
 
-            Text(comment.content)
+            ZestText(comment.content)
                 .font(.subheadline)
                 .foregroundStyle(.white.opacity(0.86))
                 .textSelection(.enabled)
@@ -235,9 +235,9 @@ struct ReaderCommentRow: View {
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(comment.replies) { reply in
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(reply.author)
+                            ZestText(reply.author)
                                 .font(.caption.weight(.semibold))
-                            Text(reply.content)
+                            ZestText(reply.content)
                                 .font(.caption)
                                 .fixedSize(horizontal: false, vertical: true)
                         }

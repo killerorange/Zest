@@ -729,7 +729,7 @@ private struct DownloadQueueSummaryBanner: View {
             }
 
             if let task = downloadingTask {
-                Text("\(task.item.title) · \(task.statusText)")
+                ZestText("\(task.item.title) · \(task.statusText)")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)

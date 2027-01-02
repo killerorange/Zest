@@ -16,6 +16,9 @@ final class ComicDetailViewModel: ObservableObject {
     private let item: ComicListItem
     private let service: ComicContentService
     private var refreshTask: Task<Void, Never>?
+    private var loadGeneration = 0
+    private var hasFreshNetworkDetail = false
+    private var loadedAccount: PlatformAccount?
 
     init(item: ComicListItem, service: ComicContentService) {
         self.item = item
@@ -27,39 +30,61 @@ final class ComicDetailViewModel: ObservableObject {
     }
 
     func load(account: PlatformAccount?, force: Bool = false) async {
-        if case .loaded = state, !force {
+        if case .loaded = state, hasFreshNetworkDetail, loadedAccount == account, !force {
             return
         }
 
         refreshTask?.cancel()
+        loadGeneration &+= 1
+        let generation = loadGeneration
+        hasFreshNetworkDetail = false
+        if loadedAccount != account { state = .idle }
+        loadedAccount = account
 
         if !force, let cachedDetail = await ComicDetailCacheService.detail(for: item, account: account) {
+            guard !Task.isCancelled, generation == loadGeneration else { return }
+            try? await ComicListBackgroundProcessing.prepareDisplayText(for: cachedDetail)
+            guard !Task.isCancelled, generation == loadGeneration else { return }
             state = .loaded(cachedDetail)
             refreshTask = Task { [weak self] in
-                await self?.loadFromNetwork(account: account, showsLoading: false)
+                await self?.loadFromNetwork(account: account, showsLoading: false, generation: generation)
             }
             return
         }
 
-        await loadFromNetwork(account: account, showsLoading: loadedDetail == nil)
+        guard !Task.isCancelled, generation == loadGeneration else { return }
+        await loadFromNetwork(account: account, showsLoading: loadedDetail == nil, generation: generation)
     }
 
-    private func loadFromNetwork(account: PlatformAccount?, showsLoading: Bool) async {
+    func cancelLoad() {
+        loadGeneration &+= 1
+        refreshTask?.cancel()
+        refreshTask = nil
+        isRefreshingFromNetwork = false
+    }
+
+    private func loadFromNetwork(account: PlatformAccount?, showsLoading: Bool, generation: Int) async {
         if showsLoading {
             state = .loading
         } else {
             isRefreshingFromNetwork = true
         }
-        defer { isRefreshingFromNetwork = false }
+        defer {
+            if generation == loadGeneration { isRefreshingFromNetwork = false }
+        }
 
         do {
             let detail = try await service.loadDetail(item: item, account: account)
             try Task.checkCancellation()
+            try await ComicListBackgroundProcessing.prepareDisplayText(for: detail)
+            guard generation == loadGeneration else { return }
+            hasFreshNetworkDetail = true
             state = .loaded(detail)
             await ComicDetailCacheService.store(detail, account: account)
         } catch where error.isTaskCancellation {
             return
         } catch {
+            guard generation == loadGeneration else { return }
             if showsLoading {
                 state = .failed(error.localizedDescription)
             }

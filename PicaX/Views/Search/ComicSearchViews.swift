@@ -616,7 +616,7 @@ struct ComicSearchPage: View {
                         } label: {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(suggestion.query)
-                                Text("\(suggestion.displayTitle) · \(suggestion.namespaceTitle)")
+                                ZestText("\(suggestion.displayTitle) · \(suggestion.namespaceTitle)")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }

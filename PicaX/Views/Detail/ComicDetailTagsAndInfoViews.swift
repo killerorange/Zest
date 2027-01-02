@@ -11,7 +11,7 @@ struct ComicInfoLine: View {
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .frame(width: 42, alignment: .leading)
-            Text(value)
+            ZestText(value)
                 .font(monospaced ? .footnote.monospaced() : .subheadline)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -42,14 +42,14 @@ struct ComicUploaderInfoRow: View {
                 }
 
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(uploader.displayName)
+                    ZestText(uploader.displayName)
                         .font(.headline)
                         .foregroundStyle(.primary)
-                    Text(uploader.levelText)
+                    ZestText(uploader.levelText)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     if let slogan = uploader.slogan, !slogan.isEmpty {
-                        Text(slogan)
+                        ZestText(slogan)
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .lineLimit(2)
@@ -102,7 +102,7 @@ struct FlowTagLinks: View {
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text(selectedBlockingTag?.displayTitle ?? "")
+            ZestText(selectedBlockingTag?.displayTitle ?? "")
         }
         .alert(
             blockingFeedback?.title ?? "",
@@ -217,8 +217,6 @@ private struct TagFlowLayout: Layout {
 }
 
 private struct FlowTagLinkButton: View {
-    // 标签文字经 zestSimplified 传给子视图，需在这里监听繁简开关
-    @ObservedObject private var simplifiedSettings = ZestSimplifiedSettings.shared
     let tag: ComicTagReference
     let color: Color
     let expandsToFill: Bool
@@ -226,9 +224,8 @@ private struct FlowTagLinkButton: View {
     let onBlock: () -> Void
 
     var body: some View {
-        let _ = simplifiedSettings.enabled
         ComicTagContentLabel(
-            tag.title.zestSimplified,
+            tag.title,
             color: color,
             font: .caption.weight(.medium),
             imageSize: 18

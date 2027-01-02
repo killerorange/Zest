@@ -450,13 +450,13 @@ private struct PicacgProfileSection: View {
                         }
                     }
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(profile.displayName)
+                        ZestText(profile.displayName)
                             .font(.headline)
                         Text(profile.levelText)
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         if let slogan = profile.slogan, !slogan.isEmpty {
-                            Text(slogan)
+                            ZestText(slogan)
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -1105,10 +1105,10 @@ private struct PicacgUserCommentRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(comment.comicTitle)
+            ZestText(comment.comicTitle)
                 .font(.subheadline.weight(.semibold))
                 .lineLimit(2)
-            Text(comment.content)
+            ZestText(comment.content)
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .lineLimit(4)

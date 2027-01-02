@@ -21,7 +21,7 @@ struct ReaderBookmarksSheet: View {
             List {
                 if var current {
                     Section("当前位置") {
-                        Text("\(current.chapterTitle) · 第 \(current.pageIndex + 1) 页")
+                        ZestText("\(current.chapterTitle) · 第 \(current.pageIndex + 1) 页")
                         TextField("书签备注（可选）", text: $note)
                         Button("保存当前位置") {
                             current.note = note
@@ -39,8 +39,8 @@ struct ReaderBookmarksSheet: View {
                                 ComicCoverView(url: URL.picaxResolved(from: bookmark.thumbnailURLString),
                                                accentColor: .blue, width: 42, height: 58)
                                 VStack(alignment: .leading, spacing: 4) {
-                                    Text("\(bookmark.chapterTitle) · 第 \(bookmark.pageIndex + 1) 页")
-                                    if !bookmark.note.isEmpty { Text(bookmark.note).font(.caption).foregroundStyle(.secondary) }
+                                    ZestText("\(bookmark.chapterTitle) · 第 \(bookmark.pageIndex + 1) 页")
+                                    if !bookmark.note.isEmpty { ZestText(bookmark.note).font(.caption).foregroundStyle(.secondary) }
                                     if !availableChapterIDs.contains(bookmark.chapterID) {
                                         Text("当前书库中没有此章节").font(.caption).foregroundStyle(.secondary)
                                     }

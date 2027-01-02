@@ -317,6 +317,10 @@ struct ComicListRenderSnapshot: Sendable {
             }
         }
 
+        for comic in visibleComics.prefix(96) {
+            try Task.checkCancellation()
+            ZestTextConversion.prepare([comic.title, comic.subtitle] + comic.tags)
+        }
         return ComicListRenderSnapshot(
             key: request.key,
             visibleComics: visibleComics,

@@ -282,13 +282,14 @@ extension ComicContentService {
 
     func loadPicacgDetail(item: ComicListItem, account: PlatformAccount?) async throws -> ComicDetailInfo {
         let token = try await picacgToken(account: account)
+        async let chapterRequest = loadPicacgChapters(comicID: item.id, token: token)
         let json = try await picacgJSON(path: "comics/\(item.id)", token: token)
         guard let doc = json.value(at: ["data", "comic"]) as? [String: Any] else {
             throw ComicContentError.invalidResponse("PicACG 详情响应缺少 comic。")
         }
 
         let detailItem = picacgItems(from: [doc]).first ?? item
-        let eps = try await loadPicacgChapters(comicID: item.id, token: token)
+        let eps = try await chapterRequest
         let relatedDocs = json.value(at: ["data", "recommendation"]) as? [[String: Any]] ?? []
         let related = picacgItems(from: relatedDocs)
         let author = (doc["author"] as? String)?.nilIfEmpty

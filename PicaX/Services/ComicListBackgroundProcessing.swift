@@ -12,6 +12,30 @@ struct ComicListUniqueResult: Sendable {
 }
 
 enum ComicListBackgroundProcessing {
+    nonisolated static func prepareDisplayText(for items: [ComicListItem]) async throws {
+        try await run {
+            for item in items.prefix(96) {
+                try Task.checkCancellation()
+                ZestTextConversion.prepare([item.title, item.subtitle] + item.tags)
+            }
+        }
+    }
+
+    nonisolated static func prepareDisplayText(for detail: ComicDetailInfo) async throws {
+        try await run {
+            try Task.checkCancellation()
+            ZestTextConversion.prepare([detail.item.title, detail.item.subtitle, detail.description])
+            for group in detail.tagGroups {
+                ZestTextConversion.prepare([group.title] + group.tags.map(\.title))
+            }
+            ZestTextConversion.prepare(detail.chapters.prefix(96).map(\.title))
+            if let uploader = detail.uploader {
+                ZestTextConversion.prepare([uploader.name, uploader.title, uploader.slogan ?? ""])
+            }
+            try Task.checkCancellation()
+        }
+    }
+
     nonisolated static func localFavorites(folderID: String) async throws -> [ComicListItem] {
         try await run {
             try Task.checkCancellation()

@@ -366,7 +366,7 @@ struct ReaderWholeBookContinuousView: View {
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 20)
             }
-            Text(section.chapter.title.isEmpty ? "第 \(section.chapterIndex + 1) 章" : section.chapter.title)
+            ZestText(section.chapter.title.isEmpty ? "第 \(section.chapterIndex + 1) 章" : section.chapter.title)
                 .font(.headline)
                 .multilineTextAlignment(.center)
                 .lineLimit(2)

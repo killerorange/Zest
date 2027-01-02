@@ -142,7 +142,7 @@ struct FollowUpdatesPage: View {
                             .foregroundStyle(record.item.accentColor)
                     }
                 }
-                Text(record.item.subtitle.isEmpty ? record.item.platformTitle : record.item.subtitle)
+                ZestText(record.item.subtitle.isEmpty ? record.item.platformTitle : record.item.subtitle)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)

@@ -33,7 +33,7 @@ struct ComicVersionsView: View {
                                 ComicCoverView(url: item.coverURL, accentColor: item.accentColor, width: 42, height: 58)
                                 VStack(alignment: .leading, spacing: 4) {
                                     ZestText(item.title).lineLimit(2)
-                                    Text([item.platformTitle, item.language ?? "语言未知", item.pageText ?? "页数未知"].joined(separator: " · "))
+                                    ZestText([item.platformTitle, item.language ?? "语言未知", item.pageText ?? "页数未知"].joined(separator: " · "))
                                         .font(.caption).foregroundStyle(.secondary)
                                 }
                             }
@@ -41,7 +41,7 @@ struct ComicVersionsView: View {
                         .contextMenu { Button("纠正分组") { editedItem = item } }
                     }
                 } header: {
-                    Text("\(group.items.first?.title ?? "") · \(group.items.count) 个版本")
+                    ZestText("\(group.items.first?.title ?? "") · \(group.items.count) 个版本")
                 }
             }
         }

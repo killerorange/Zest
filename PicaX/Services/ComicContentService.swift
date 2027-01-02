@@ -2,6 +2,7 @@ import Foundation
 
 struct ComicContentService: Sendable {
     let hitomiSearchIndex = HitomiSearchIndex()
+    private let detailRequests = AsyncRequestCoalescer<ComicDetailInfo>()
     private let providedSession: URLSession?
     private let localStore: LocalFavoritesStore
 
@@ -362,6 +363,18 @@ struct ComicContentService: Sendable {
     }
 
     func loadDetail(item: ComicListItem, account: PlatformAccount?) async throws -> ComicDetailInfo {
+        // Keep authenticated requests and independently supplied sessions separate.
+        // This actor belongs to this service value (and its copies), not a global API cache.
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let accountKey = try encoder.encode(account).base64EncodedString()
+        let key = "\(item.platform.rawValue)|\(item.id)|\(accountKey)"
+        return try await detailRequests.value(for: key, priority: .userInitiated) {
+            try await loadUnsharedDetail(item: item, account: account)
+        }
+    }
+
+    private func loadUnsharedDetail(item: ComicListItem, account: PlatformAccount?) async throws -> ComicDetailInfo {
         switch item.platform {
         case .picacg:
             return try await loadPicacgDetail(item: item, account: account)
@@ -914,7 +927,7 @@ struct ComicFavoritePage: Equatable {
     let hasMore: Bool
 }
 
-struct PicacgChapterInfo {
+struct PicacgChapterInfo: Sendable {
     let id: String
     let title: String
     let order: String
